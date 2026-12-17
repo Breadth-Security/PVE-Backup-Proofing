@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.11.4
+
+**A patch release: upgrade the daemon and the node helper in either order** (they share major.minor 0.11), outside a scheduled run, since the upgrade restarts the service. With APT, `apt update && apt install --only-upgrade pbp` on each host; otherwise see [Upgrading](docs/upgrading.md). Configs need no change.
+
+This release only rebuilds PBP with security fixes; PBP's own code is unchanged.
+
+Changes:
+
+- **Go 1.26.12** (from 1.26.11). It fixes vulnerabilities in the standard library's `net/http`, which PBP uses to talk to the PVE API: GO-2026-7049, GO-2026-7051 and GO-2026-7052, along with GO-2026-7037 and GO-2026-7039, whose affected code PBP does not reach. PBP only connects to the PVE API, whose certificate it verifies (a pinned fingerprint or `ca_file`), and through no proxy, so the practical exposure was low, but scanners flag the 0.11.3 binaries.
+- **Dependencies:** `golang.org/x/crypto` v0.62.0 (from v0.59.0), which provides PBP's SSH client, and `golang.org/x/sys` v0.51.0 (from v0.50.0). Neither had a known vulnerability at the old version.
+
 ## v0.11.3
 
 **A patch release: upgrade the daemon and the node helper in either order** (they share major.minor 0.11), outside a scheduled run, since the upgrade restarts the service. With APT, `apt update && apt install --only-upgrade pbp` on each host; otherwise see [Upgrading](docs/upgrading.md). Configs need no change.
