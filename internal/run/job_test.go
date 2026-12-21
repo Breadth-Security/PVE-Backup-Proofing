@@ -1191,3 +1191,20 @@ func TestAgentMissingNamesDevices(t *testing.T) {
 		t.Errorf("got %s %q, want %q", r.Verdict, r.Reason, want)
 	}
 }
+
+// The longer reason for an agent the proof copy had turned on is cut to
+// keep the devices within the notes line.
+func TestTurnedOnAgentMissingNamesDevices(t *testing.T) {
+	f := newFixture(t)
+	f.d.Cfg.Checks.Guests = []config.GuestChecks{{Match: config.GuestMatch{Tag: "db"}, EnableGuestAgent: true}}
+	f.api.BackupConfigs[volid] = "name: db01\ntags: prod;db\nagent: 0\nusb0: host=10c4:ea60\n"
+	f.tgt.Boot = map[int]target.BootInfo{tmpVMID: {OS: probe.Unknown, AgentMissing: true}}
+	r := f.run(context.Background())
+	if r.Verdict != model.Booted || !strings.HasPrefix(r.Reason, "guest agent turned on for the proof copy (off in the backup) did not answer within 5m0s: is qemu-guest-agent") ||
+		!strings.HasSuffix(r.Reason, "… · copy has no usb0 (10c4:ea60)") {
+		t.Errorf("got %s %q", r.Verdict, r.Reason)
+	}
+	if n := len([]rune(r.Reason)); n > 160 {
+		t.Errorf("%d runes: %q", n, r.Reason)
+	}
+}

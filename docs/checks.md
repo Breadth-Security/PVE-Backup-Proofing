@@ -60,6 +60,7 @@ PBP looks inside a VM through the QEMU guest agent. A VM is `BOOTED`, never `PRO
 
 - `guest agent not enabled for this VM`: the VM's options do not enable the agent (Options > QEMU Guest Agent, or `qm set <vmid> --agent 1`). Enable it, and install `qemu-guest-agent` inside the guest.
 - `guest agent did not answer within 5m0s: is qemu-guest-agent installed and running?`: the agent is enabled, but nothing answered while the copy booted. Install or start `qemu-guest-agent` in the guest (Linux: `apt install qemu-guest-agent`, then enable its service; Windows: the VirtIO guest tools).
+  If the reason also says `copy has no usb0 (…)`, the copy may be waiting for a USB disk listed in the guest's `/etc/fstab`: without `nofail`, a missing disk stops the boot. Add `nofail` to that line in the original guest (it takes effect from its next backup), or exclude the guest.
 - `guest agent turned on for the proof copy (off in the backup) did not answer within 5m0s: …`: `enable_guest_agent` (below) turned the agent on for the copy, but nothing answered. `qemu-guest-agent` is probably not installed in the guest.
 - `the guest agent refuses to run commands`: the agent answers, but its policy disables `guest-exec`, so PBP cannot run its checks. Allow `guest-exec` in the agent's configuration.
 

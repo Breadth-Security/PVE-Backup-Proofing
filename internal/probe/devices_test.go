@@ -250,7 +250,7 @@ func vmPiece(key, detail string) model.MissingPiece {
 	return model.MissingPiece{Kind: "passthrough", Key: key, Detail: detail}
 }
 
-// A unit whose journal names a path only USB hardware creates, absent in
+// A unit whose journal names a path USB hardware creates, absent in
 // the copy, is covered by the VM's lost USB device.
 func TestUSBInJournalCovered(t *testing.T) {
 	stick := vmPiece("usb0", "10c4:ea60")
