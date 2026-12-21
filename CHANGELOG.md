@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**VMs with USB or serial passthrough are now proofed**, so a run can restore more guests than before. A VM that used to end `ERROR` for such a device may now end `FAILED` until the services that need the device are ignored for it; see the first change below.
+
+Changes:
+
+- **A VM with USB devices or serial ports is proofed without them** (issue #148). It used to end `ERROR · PBP cannot proof usb0 (…): only root@pam can (…)`, or, for a mapped device, need `Mapping.Use` and the mapping on the proofing node. PBP now restores the copy with a harmless stand-in for each such device, so the copy never has the real one. The hardware does not have to be on the proofing node, and neither the token nor the config needs a change.
+  - The guest's log lists the devices under "not covered by the proof".
+  - A Linux unit that fails because a USB device is missing (its journal names a path such as `/dev/ttyUSB0`, which the copy lacks) counts as not covered, not as a failure.
+  - Any other failure still ends `FAILED`, and its reason names the missing devices: `failed: … · copy has no usb0 (10c4:ea60); if a unit needs it: checks.guests ignore_units`. For a unit that cannot run without the device, add it to that guest's `ignore_units` (`windows_ignore_services` for Windows). To leave the VM out instead, use `selection.exclude`.
+  - VMs with unmapped PCI devices, parallel ports, `ivshmem` or a hookscript still end `ERROR` before anything is restored.
+
 ## v0.11.4
 
 **A patch release: upgrade the daemon and the node helper in either order** (they share major.minor 0.11), outside a scheduled run, since the upgrade restarts the service. With APT, `apt update && apt install --only-upgrade pbp` on each host; otherwise see [Upgrading](docs/upgrading.md). Configs need no change.

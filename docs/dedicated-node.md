@@ -70,7 +70,8 @@ What the standby then has to meet every night is the list in [What the proofing 
 
 - **Verdicts are visible everywhere.** Notes and the `protected` flag are stored on PBS, so production nodes see the proofing node's verdict lines in their own view of the backups.
 - **Bridges and VLANs.** Every NIC of a restored guest is moved to the isolated bridge before it starts, so the proofing node does not need production's bridges for the proof. (Every backup in the test setup used a bridge that both hosts had, so a bridge missing on the proofing node was not tested.)
-- **Mapped devices** (PCI or USB mappings) that the proofing node lacks end the proof `ERROR`, with the guest never started.
+- **USB devices and serial ports** are not needed on the proofing node: PBP proofs a VM without them, whether it names a host device or a mapping (see [Guests PBP cannot proof](security.md#guests-pbp-cannot-proof)).
+- **Mapped PCI devices** that the proofing node lacks end the proof `ERROR`, with the guest never started.
 - **Proofing from a sync target.** If the proofing node reads a PBS that receives its backups through a sync job (for example an offsite copy), PBP proofs that copy: the verdict lines and `protected` flag change on the sync target, not on the PBS that made the backups, so look for the verdicts there. While a proof runs, the copy is protected, so pruning on the sync target skips it.
 - **Encrypted backups** restore only with the key in the proofing node's storage.
 
