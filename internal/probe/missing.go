@@ -58,16 +58,17 @@ func traceMissing(ctx context.Context, ex Executor, failed []string, missing []m
 		}
 	}
 
-	// Devices PVE dropped with a container's raw lxc lines (issue #141):
-	// a unit whose own journal names one is covered by it. Units covered
-	// here can explain their dependents below.
-	if devices := droppedDevicePaths(missing); len(devices) > 0 {
+	// Devices PVE dropped with a container's raw lxc lines (issue #141),
+	// or a VM's USB devices (issue #148): a unit whose own journal names one
+	// is covered by it. Units covered here can explain their dependents
+	// below.
+	if lost := lostDevice(missing); lost != nil {
 		absent := map[string]bool{}
 		for _, u := range failed {
 			if _, done := pieceOf[u]; done {
 				continue
 			}
-			if piece, ok := traceDevice(ctx, ex, u, devices, absent); ok {
+			if piece, ok := traceDevice(ctx, ex, u, lost, absent); ok {
 				pieceOf[u] = piece
 			}
 		}
@@ -258,54 +259,119 @@ func droppedDevicePaths(missing []model.MissingPiece) []model.MissingPiece {
 	return out
 }
 
-// traceDevice decides whether a failed unit is explained by a dropped
-// device: a path its recent journal names must equal a device's path or
-// lie under it, and be absent in the copy (`test -e` exits 1, as for
-// disks). It is conservative: a journal that cannot be read, or a path
-// that exists, explains nothing. absent caches test -e results by path.
-func traceDevice(ctx context.Context, ex Executor, unit string, devices []model.MissingPiece, absent map[string]bool) (model.MissingPiece, bool) {
+// lostDevice returns how to tell which device missing from the copy a /dev
+// path belongs to, or nil when none is missing that a path can name: a raw
+// lxc line's device by its own path, and a VM's USB devices by the paths
+// only USB hardware creates. A VM's serial ports have none: the copy still
+// has /dev/ttyS0.
+func lostDevice(missing []model.MissingPiece) func(p string) (model.MissingPiece, bool) {
+	devices := droppedDevicePaths(missing)
+	usb, hasUSB := lostUSB(missing)
+	if len(devices) == 0 && !hasUSB {
+		return nil
+	}
+	return func(p string) (model.MissingPiece, bool) {
+		for _, d := range devices {
+			if pathWithin(p, d.Path) {
+				return d, true
+			}
+		}
+		return usb, hasUSB && reUSBPath.MatchString(p)
+	}
+}
+
+var (
+	reUSBKey = regexp.MustCompile(`^usb\d+$`)
+	// reVMDevice matches the keys of the devices a VM's copy is restored
+	// with stand-ins for (sanitize.StandIns).
+	reVMDevice = regexp.MustCompile(`^(usb|serial)\d+$`)
+	// reUSBPath matches the cleaned paths that only USB hardware creates
+	// in a VM: serial adapters, HID devices, printers, raw USB, cameras.
+	reUSBPath = regexp.MustCompile(`^/dev/((ttyUSB|ttyACM|hidraw|video)[^/]*|(serial|usb|bus/usb)(/.*)?)$`)
+)
+
+// lostUSB returns the piece for the USB devices a VM's copy lacks: PBP
+// cannot tell which of several a path belongs to, so it names them all
+// ("usb0/usb1"), with the detail only when there is one.
+func lostUSB(missing []model.MissingPiece) (model.MissingPiece, bool) {
+	var keys []string
+	detail := ""
+	for _, m := range missing {
+		if m.Kind == "passthrough" && reUSBKey.MatchString(m.Key) {
+			keys = append(keys, m.Key)
+			detail = m.Detail
+		}
+	}
+	if len(keys) != 1 {
+		detail = ""
+	}
+	return model.MissingPiece{Kind: "passthrough", Key: strings.Join(keys, "/"), Detail: detail}, len(keys) > 0
+}
+
+// traceDevice decides whether a failed unit is explained by a missing
+// device: lost must know a path its recent journal names, and that path
+// must be absent in the copy (`test -e` exits 1, as for disks). It is
+// conservative: a journal that cannot be read, or a path that exists,
+// explains nothing. absent caches test -e results by path.
+func traceDevice(ctx context.Context, ex Executor, unit string, lost func(string) (model.MissingPiece, bool), absent map[string]bool) (model.MissingPiece, bool) {
 	res, err := ex.Exec(ctx, []string{"journalctl", "-u", unit, "-b", "--no-pager", "-n", "50", "-o", "cat"})
 	if err != nil || res.ExitCode != 0 {
 		return model.MissingPiece{}, false
 	}
 	for _, p := range reDevPath.FindAllString(res.Stdout, -1) {
 		p = path.Clean(strings.TrimRight(p, "."))
-		for _, d := range devices {
-			if !pathWithin(p, d.Path) {
-				continue
-			}
-			gone, seen := absent[p]
-			if !seen {
-				r, err := ex.Exec(ctx, []string{"test", "-e", p})
-				gone = err == nil && r.ExitCode == 1
-				absent[p] = gone
-			}
-			if gone {
-				return d, true
-			}
+		piece, ok := lost(p)
+		if !ok {
+			continue
+		}
+		gone, seen := absent[p]
+		if !seen {
+			r, err := ex.Exec(ctx, []string{"test", "-e", p})
+			gone = err == nil && r.ExitCode == 1
+			absent[p] = gone
+		}
+		if gone {
+			return piece, true
 		}
 	}
 	return model.MissingPiece{}, false
 }
 
 // deviceHint is appended to a FAILED reason for failed units when the copy
-// was restored without the devices of raw lxc lines: units that need them
-// fail, and tracing cannot always tell. It is devicesNote and how to ignore
-// such a unit; "" when no raw device lines were dropped.
+// was restored without devices: units that need them fail, and tracing
+// cannot always tell. It is devicesNote and how to ignore such a unit; ""
+// when the copy lacks no device.
 func deviceHint(missing []model.MissingPiece) string {
-	if note := devicesNote(missing); note != "" {
-		return note + "; if a unit needs them: checks.guests ignore_units"
-	}
-	return ""
+	return ignoreHint(missing, "unit", "ignore_units")
 }
 
-// devicesNote names the devices (or "device rules" when only allow rules
-// were dropped) a copy was restored without; "" when no raw device lines
-// were dropped. On its own it is appended to a failed or timed-out check,
-// which can fail for lack of a device before any unit has (a daemon still
-// restarting): ignore_units would not skip the check, so it names no
-// remedy.
+// windowsDeviceHint is deviceHint for a Windows guest's stopped services.
+func windowsDeviceHint(missing []model.MissingPiece) string {
+	return ignoreHint(missing, "service", "windows_ignore_services")
+}
+
+func ignoreHint(missing []model.MissingPiece, what, setting string) string {
+	note := devicesNote(missing)
+	if note == "" {
+		return ""
+	}
+	them := "them"
+	if len(vmDevices(missing)) == 1 {
+		them = "it"
+	}
+	return note + "; if a " + what + " needs " + them + ": checks.guests " + setting
+}
+
+// devicesNote names the devices a copy was restored without: a VM's USB
+// devices and serial ports, or those of a container's raw lxc lines ("device
+// rules" when only allow rules were dropped); "" when there are none. On
+// its own it is appended to a failed or timed-out check, which can fail for
+// lack of a device before any unit has (a daemon still restarting):
+// ignore_units would not skip the check, so it names no remedy.
 func devicesNote(missing []model.MissingPiece) string {
+	if names := vmDevices(missing); len(names) > 0 {
+		return " · copy has no " + devicesNamed(names)
+	}
 	var paths []string
 	dropped := false
 	for _, m := range missing {
@@ -323,30 +389,47 @@ func devicesNote(missing []model.MissingPiece) string {
 	return " · copy has no " + devicesNamed(paths) + " (raw lxc lines)"
 }
 
+// vmDevices names the USB devices and serial ports a VM's copy was restored
+// without: "usb0 (10c4:ea60)".
+func vmDevices(missing []model.MissingPiece) []string {
+	var names []string
+	for _, m := range missing {
+		if m.Kind != "passthrough" || !reVMDevice.MatchString(m.Key) {
+			continue
+		}
+		name := m.Key
+		if m.Detail != "" {
+			name += " (" + m.Detail + ")"
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
 // hintDeviceRunes bounds the devices a hint names, so the hint (at most
 // 120 runes) leaves the reason at least 40 of the notes line's 160.
 const hintDeviceRunes = 39
 
-// devicesNamed names dropped devices within hintDeviceRunes: up to two in
-// full, else the first and a count, a long path shortened in the middle
-// (by-id names run to 100 runes), or only the count.
-func devicesNamed(paths []string) string {
-	if len(paths) == 0 {
+// devicesNamed names missing devices within hintDeviceRunes: up to two in
+// full, else the first and a count, a long name shortened in the middle
+// (by-id paths run to 100 runes), or only the count.
+func devicesNamed(names []string) string {
+	if len(names) == 0 {
 		return "device rules"
 	}
-	if len(paths) <= 2 {
-		if s := strings.Join(paths, ", "); utf8.RuneCountInString(s) <= hintDeviceRunes {
+	if len(names) <= 2 {
+		if s := strings.Join(names, ", "); utf8.RuneCountInString(s) <= hintDeviceRunes {
 			return s
 		}
 	}
 	more := ""
-	if len(paths) > 1 {
-		more = fmt.Sprintf(" and %d more", len(paths)-1)
+	if len(names) > 1 {
+		more = fmt.Sprintf(" and %d more", len(names)-1)
 	}
 	if room := hintDeviceRunes - len(more); room >= 15 {
-		return middleCut(paths[0], room) + more
+		return middleCut(names[0], room) + more
 	}
-	return fmt.Sprintf("%d devices", len(paths))
+	return fmt.Sprintf("%d devices", len(names))
 }
 
 // middleCut shortens s to n runes by replacing its middle with "…".

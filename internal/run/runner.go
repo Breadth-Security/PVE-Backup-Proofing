@@ -625,9 +625,9 @@ func (p *pool) admit(ctx context.Context, glog *slog.Logger, b model.Backup) (le
 	// not device-only, which PVE drops (the copy would not be the guest it
 	// stands for); a container's real devices and hookscript; a VM's raw
 	// PCI devices and parallel ports, its ivshmem and hookscript (its USB
-	// devices and serial ports are restored as stand-ins, issue #148). Refuse before reserving or restoring anything. Like an
-	// unreadable config, this is the backup's own condition: its notes
-	// record it.
+	// devices and serial ports are restored as stand-ins, issue #148).
+	// Refuse before reserving or restoring anything. Like an unreadable
+	// config, this is the backup's own condition: its notes record it.
 	if raw, keys := sanitize.RootOnly(b.Key.Kind, orig); len(raw)+len(keys) > 0 {
 		l, res := fail(model.Error, rootOnlyReason(raw, keys))
 		annotate(d, glog, b, *res, noteName(b.Key, orig))
