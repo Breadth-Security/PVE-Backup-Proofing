@@ -384,3 +384,32 @@ func TestPreflightReadOnly(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A VM with USB devices goes through the real target from restore to
+// verdict: PVE would refuse the restore, or the removal of the devices,
+// without the stand-ins (issue #148).
+func TestDeviceVMThroughRealTarget(t *testing.T) {
+	f := newJanitorFixture(t)
+	f.isolatedNode(f.api)
+	b := f.ownBackup()
+	f.api.BackupConfigs[ownVol] += "net0: virtio=AA:BB,bridge=vmbr0\nusb0: host=10c4:ea60\nusb1: mapping=stick\nserial0: /dev/ttyS0\n"
+
+	res := proofOne(context.Background(), f.d, b, 990000, sanitize.ParseConfigText(f.api.BackupConfigs[ownVol]), guestLogger(f.d, b.Key))
+
+	// Without a guest agent, BOOTED is as far as a VM gets.
+	if res.Verdict != model.Booted {
+		t.Errorf("result %s %q, want BOOTED", res.Verdict, res.Reason)
+	}
+	log := f.logBuf.String()
+	for _, want := range []string{"usb0 removed (spice)", "usb1 removed (spice)", "usb0 (passthrough, 10c4:ea60)"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "serial0 removed") {
+		t.Errorf("the serial socket was removed:\n%s", log)
+	}
+	if f.exists(990000) {
+		t.Error("copy not removed")
+	}
+}

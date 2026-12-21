@@ -624,7 +624,8 @@ func (p *pool) admit(ctx context.Context, glog *slog.Logger, b model.Backup) (le
 	// never be proofed by PBP's token (issue #140): raw lxc.* lines that are
 	// not device-only, which PVE drops (the copy would not be the guest it
 	// stands for); a container's real devices and hookscript; a VM's raw
-	// host devices. Refuse before reserving or restoring anything. Like an
+	// PCI devices and parallel ports, its ivshmem and hookscript (its USB
+	// devices and serial ports are restored as stand-ins, issue #148). Refuse before reserving or restoring anything. Like an
 	// unreadable config, this is the backup's own condition: its notes
 	// record it.
 	if raw, keys := sanitize.RootOnly(b.Key.Kind, orig); len(raw)+len(keys) > 0 {
