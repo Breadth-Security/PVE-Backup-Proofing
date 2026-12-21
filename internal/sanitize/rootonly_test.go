@@ -32,9 +32,11 @@ func TestRootOnly(t *testing.T) {
 		{"vm hookscript", model.KindQEMU, map[string]string{"hookscript": "local:snippets/x.sh"}, nil, []KeyDetail{kd("hookscript", "")}},
 		{"vm parallel", model.KindQEMU, map[string]string{"parallel0": "/dev/parport0"}, nil, []KeyDetail{kd("parallel0", "/dev/parport0")}},
 		{"vm ivshmem", model.KindQEMU, map[string]string{"ivshmem": "size=32"}, nil, []KeyDetail{kd("ivshmem", "")}},
-		{"vm serial device", model.KindQEMU, map[string]string{"serial0": "/dev/ttyS0"}, nil, []KeyDetail{kd("serial0", "/dev/ttyS0")}},
-		{"vm usb host", model.KindQEMU, map[string]string{"usb0": "host=1234:5678,usb3=1"}, nil, []KeyDetail{kd("usb0", "1234:5678")}},
-		{"vm usb bare", model.KindQEMU, map[string]string{"usb0": "1-1.2"}, nil, []KeyDetail{kd("usb0", "1-1.2")}},
+		// USB and serial devices have a stand-in (issue #148), so only what
+		// has none is named.
+		{"vm serial device", model.KindQEMU, map[string]string{"serial0": "/dev/ttyS0"}, nil, nil},
+		{"vm usb", model.KindQEMU, map[string]string{"usb0": "host=1234:5678,usb3=1", "usb1": "1-1.2"}, nil, nil},
+		{"vm usb and pci", model.KindQEMU, map[string]string{"usb0": "host=1234:5678", "hostpci0": "01:00.0"}, nil, []KeyDetail{kd("hostpci0", "01:00.0")}},
 		{"vm pci bare", model.KindQEMU, map[string]string{"hostpci0": "0000:01:00.0"}, nil, []KeyDetail{kd("hostpci0", "0000:01:00.0")}},
 		{"vm pci host", model.KindQEMU, map[string]string{"hostpci0": "host=0000:01:00.0,pcie=1"}, nil, []KeyDetail{kd("hostpci0", "0000:01:00.0")}},
 		{"vm pci mapped romfile", model.KindQEMU, map[string]string{"hostpci0": "mapping=gpu,romfile=x.rom"}, nil, []KeyDetail{kd("hostpci0", "romfile")}},
@@ -42,8 +44,8 @@ func TestRootOnly(t *testing.T) {
 			"serial0": "socket", "usb0": "spice", "usb1": "host=spice", "usb2": "mapping=stick",
 			"hostpci0": "mapping=gpu", "rng0": "source=/dev/hwrng", "virtiofs0": "dirid=x",
 		}, nil, nil},
-		{"vm order", model.KindQEMU, map[string]string{"usb10": "host=1-1", "usb2": "host=1-2", "hostpci1": "01:00.0", "ivshmem": "size=1", "hookscript": "x"}, nil,
-			[]KeyDetail{kd("hookscript", ""), kd("ivshmem", ""), kd("hostpci1", "01:00.0"), kd("usb2", "1-2"), kd("usb10", "1-1")}},
+		{"vm order", model.KindQEMU, map[string]string{"hostpci10": "02:00.0", "hostpci2": "01:00.0", "ivshmem": "size=1", "hookscript": "x"}, nil,
+			[]KeyDetail{kd("hookscript", ""), kd("ivshmem", ""), kd("hostpci2", "01:00.0"), kd("hostpci10", "02:00.0")}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

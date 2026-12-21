@@ -328,7 +328,7 @@ func (r *linuxRun) runSystemd(ctx context.Context) Outcome {
 	switch state := strings.TrimSpace(res.Stdout); state {
 	case "running", "degraded":
 	default:
-		return r.fail(ctx, "system state: "+state)
+		return r.fail(ctx, withHint("system state: "+state, devicesNote(r.in.Missing)))
 	}
 
 	opts, err := r.rootOptions(ctx)

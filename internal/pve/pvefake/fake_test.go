@@ -650,3 +650,95 @@ func TestLocks(t *testing.T) {
 		}
 	})
 }
+
+// Like PVE for a token (qemu-server's create_vm, restore_merge_config and
+// check_restore_permissions): the call's parameters are laid over the
+// backed-up config, and the restore task then refuses real USB devices, and
+// mapped ones without Mapping.Use, but not a real serial port (issue #148).
+func TestRestoreVMDevices(t *testing.T) {
+	ctx := context.Background()
+	const vol = "PBS:backup/vm/112/2026-12-19T02:00:00Z"
+	const realUSB = "only root can set 'usb0' config for real devices"
+	for _, tc := range []struct {
+		name, lines string
+		params      map[string]string
+		wantErr     string
+		want        map[string]string // config keys after the restore
+	}{
+		{"real usb", "usb0: host=10c4:ea60\n", nil, realUSB, nil},
+		{"real usb, bare", "usb0: 1-1\n", nil, realUSB, nil},
+		{"mapped usb", "usb0: mapping=stick\n", nil, "Permission check failed (/mapping/usb/stick, Mapping.Use)", nil},
+		{"real serial", "serial0: /dev/ttyS0\n", nil, "", map[string]string{"serial0": "/dev/ttyS0"}},
+		{"virtual", "usb0: spice\nserial0: socket\n", nil, "", map[string]string{"usb0": "spice", "serial0": "socket"}},
+		{"stand-ins", "usb0: host=10c4:ea60\nusb1: mapping=stick\nserial0: /dev/ttyS0\n", map[string]string{"usb0": "spice", "usb1": "spice", "serial0": "socket"}, "",
+			map[string]string{"usb0": "spice", "usb1": "spice", "serial0": "socket"}},
+		{"one left out", "usb0: host=10c4:ea60\nusb1: 1-1\n", map[string]string{"usb1": "spice"}, realUSB, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := New()
+			f.BackupConfigs[vol] = "name: ha\nscsi0: s:vm-112-disk-0,size=8G\n" + tc.lines
+			upid, err := f.Restore(ctx, "pve1", model.KindQEMU, 9200, vol, "scratch", tc.params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = f.WaitTask(ctx, "pve1", upid)
+			if tc.wantErr != "" {
+				var te *pve.TaskError
+				if !errors.As(err, &te) || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("task: %v, want %q", err, tc.wantErr)
+				}
+				if _, ok := f.Configs[9200]; ok {
+					t.Error("a refused restore left a guest")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tc.want {
+				if got := f.Configs[9200][k]; got != v {
+					t.Errorf("%s = %q, want %q", k, got, v)
+				}
+			}
+		})
+	}
+	t.Run("real parameter", func(t *testing.T) {
+		f := New()
+		f.BackupConfigs[vol] = "name: ha\n"
+		for k, v := range map[string]string{"usb0": "host=1-1", "serial0": "/dev/ttyS0"} {
+			_, err := f.Restore(ctx, "pve1", model.KindQEMU, 9200, vol, "scratch", map[string]string{k: v})
+			if want := "only root can set '" + k + "' config for real devices"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s=%s: %v, want %q", k, v, err, want)
+			}
+		}
+	})
+}
+
+// Like PVE for a token: a VM's real USB devices and serial ports are
+// root@pam's to remove, and their stand-ins are not.
+func TestSetGuestConfigVMDevices(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ key, value, want string }{
+		{"usb0", "host=10c4:ea60", "only root can set 'usb0' config for real devices"},
+		{"usb0", "mapping=stick", "Permission check failed (/mapping/usb/stick, Mapping.Use)"},
+		{"serial0", "/dev/ttyS0", "only root can delete 'serial0' config for real devices"},
+		{"usb0", "spice", ""},
+		{"serial0", "socket", ""},
+	} {
+		f := New()
+		f.Configs[9200] = map[string]string{"name": "ha", tc.key: tc.value}
+		f.GuestList = []pve.GuestRef{{Key: model.GuestKey{Kind: model.KindQEMU, VMID: 9200}, Node: "pve1", Status: "stopped"}}
+		err := f.SetGuestConfig(ctx, "pve1", model.KindQEMU, 9200, nil, []string{tc.key})
+		_, kept := f.Configs[9200][tc.key]
+		if tc.want == "" {
+			if err != nil || kept {
+				t.Errorf("delete %s: %s: err %v, kept %v", tc.key, tc.value, err, kept)
+			}
+			continue
+		}
+		var ae *pve.APIError
+		if !errors.As(err, &ae) || !strings.Contains(err.Error(), tc.want) || !kept {
+			t.Errorf("delete %s: %s: err %v (kept %v), want %q", tc.key, tc.value, err, kept, tc.want)
+		}
+	}
+}

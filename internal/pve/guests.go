@@ -66,13 +66,12 @@ func (c *Client) Guests(ctx context.Context) ([]GuestRef, error) {
 	return out, nil
 }
 
-// Restore starts restoring a backup into a new guest and returns the task UPID.
-func (c *Client) Restore(ctx context.Context, node string, kind model.GuestKind, vmid int, volid, storage string, mounts map[string]string) (string, error) {
-	// Only rootfs and mpN, each a storage volume: a host path is
-	// root@pam's to pass, and PBP never sends one (issue #129).
-	for k, v := range mounts {
-		if kind != model.KindLXC || (k != "rootfs" && !reMountKey.MatchString(k)) || strings.HasPrefix(v, "/") || strings.Contains(v, "volume=/") {
-			return "", fmt.Errorf("restore %s: refusing mount point %s=%q", volid, k, v)
+// Restore starts restoring a backup into a new guest and returns the task
+// UPID. params are extra config values for the copy; see API.
+func (c *Client) Restore(ctx context.Context, node string, kind model.GuestKind, vmid int, volid, storage string, params map[string]string) (string, error) {
+	for k, v := range params {
+		if !restoreParam(kind, k, v) {
+			return "", fmt.Errorf("restore %s: refusing parameter %s=%q", volid, k, v)
 		}
 	}
 	// onboot=0 overrides the backup's own value from the first moment the
@@ -82,14 +81,36 @@ func (c *Client) Restore(ctx context.Context, node string, kind model.GuestKind,
 	if kind == model.KindLXC {
 		form.Set("ostemplate", volid)
 		form.Set("restore", "1")
-		for k, v := range mounts {
-			form.Set(k, v)
-		}
 	} else {
 		form.Set("archive", volid)
 	}
+	for k, v := range params {
+		form.Set(k, v)
+	}
 	return c.upid(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/"+url.PathEscape(string(kind)), nil, form)
 }
+
+// restoreParam reports whether PBP may pass k=v to a restore. For a
+// container that is rootfs or an mpN on a storage volume: a host path is
+// root@pam's to pass, and PBP never sends one (issue #129). For a VM it is
+// exactly a harmless stand-in for a passed-through device: usbN=spice or
+// serialN=socket (issue #148).
+func restoreParam(kind model.GuestKind, k, v string) bool {
+	switch {
+	case kind == model.KindLXC:
+		return (k == "rootfs" || reMountKey.MatchString(k)) && !strings.HasPrefix(v, "/") && !strings.Contains(v, "volume=/")
+	case reUSBKey.MatchString(k):
+		return v == "spice"
+	case reSerialKey.MatchString(k):
+		return v == "socket"
+	}
+	return false
+}
+
+var (
+	reUSBKey    = regexp.MustCompile(`^usb\d+$`)
+	reSerialKey = regexp.MustCompile(`^serial\d+$`)
+)
 
 func (c *Client) upid(ctx context.Context, method, path string, query, form url.Values) (string, error) {
 	var upid string

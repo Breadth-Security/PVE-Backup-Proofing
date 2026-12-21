@@ -244,3 +244,128 @@ func TestCheckFailedDeviceHintFits(t *testing.T) {
 		t.Fatalf("%d runes: %q", n, o.Reason)
 	}
 }
+
+// Devices a VM's copy was restored without (issue #148).
+func vmPiece(key, detail string) model.MissingPiece {
+	return model.MissingPiece{Kind: "passthrough", Key: key, Detail: detail}
+}
+
+// A unit whose journal names a path only USB hardware creates, absent in
+// the copy, is covered by the VM's lost USB device.
+func TestUSBInJournalCovered(t *testing.T) {
+	stick := vmPiece("usb0", "10c4:ea60")
+	for _, p := range []string{
+		"/dev/ttyUSB0", "/dev/ttyACM1", "/dev/serial/by-id/usb-x-port0", "/dev/serial/by-id", "/dev/hidraw0",
+		"/dev/usb/lp0", "/dev/bus/usb/001/004",
+	} {
+		ex := zigbee("Error: cannot open \"" + p + "\": No such file or directory\n")
+		ex["test -e "+p] = probe.ExecResult{ExitCode: 1}
+		o := runMissing(ex, stick)
+		if o.Verdict != model.Proven || coveredMap(o)["z2m.service"].Piece != stick {
+			t.Errorf("%s: got %s %q covered %+v", p, o.Verdict, o.Reason, o.NotCovered)
+		}
+	}
+	// PBP cannot tell which of several devices made the path.
+	ex := zigbee("/dev/ttyUSB0: No such file or directory\n")
+	ex["test -e /dev/ttyUSB0"] = probe.ExecResult{ExitCode: 1}
+	o := runMissing(ex, vmPiece("serial0", "/dev/ttyS0"), stick, vmPiece("usb1", "046d:0a01"))
+	if got, want := coveredMap(o)["z2m.service"].Piece, vmPiece("usb0/usb1", ""); o.Verdict != model.Proven || got != want {
+		t.Errorf("two devices: got %s, piece %+v, want %+v", o.Verdict, got, want)
+	}
+}
+
+func TestUSBNotCovered(t *testing.T) {
+	absent := func(journal, p string) probetest.Scripted {
+		ex := zigbee(journal)
+		ex["test -e "+p] = probe.ExecResult{ExitCode: 1}
+		return ex
+	}
+	present := zigbee("open /dev/ttyUSB0: permission denied\n")
+	present["test -e /dev/ttyUSB0"] = out("")
+	stick := vmPiece("usb0", "10c4:ea60")
+	for name, tc := range map[string]struct {
+		ex      probe.Executor
+		missing []model.MissingPiece
+	}{
+		"present in the copy": {present, []model.MissingPiece{stick}},
+		"a plain serial port": {absent("open /dev/ttyS0 failed\n", "/dev/ttyS0"), []model.MissingPiece{stick}},
+		"a disk":              {absent("open /dev/sdb1 failed\n", "/dev/sdb1"), []model.MissingPiece{stick}},
+		"leaves the usb path": {absent("open /dev/ttyUSB0/../sdb1 failed\n", "/dev/sdb1"), []model.MissingPiece{stick}},
+		// v4l2loopback makes these without hardware (review finding).
+		"a video device":     {absent("open /dev/video10 failed\n", "/dev/video10"), []model.MissingPiece{stick}},
+		"similar name":       {absent("open /dev/usbmon0 failed\n", "/dev/usbmon0"), []model.MissingPiece{stick}},
+		"only a serial port": {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), []model.MissingPiece{vmPiece("serial0", "/dev/ttyUSB0")}},
+		"a pci device":       {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), []model.MissingPiece{vmPiece("hostpci0", "")}},
+		"nothing missing":    {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), nil},
+	} {
+		if o := runMissing(tc.ex, tc.missing...); o.Verdict != model.Failed || len(o.NotCovered) != 0 {
+			t.Errorf("%s: got %+v", name, o)
+		}
+	}
+}
+
+// A failure PBP cannot tie to a lost device names what the copy lacks.
+func TestVMDeviceHint(t *testing.T) {
+	stick, zwave, port := vmPiece("usb0", "10c4:ea60"), vmPiece("usb1", "046d:0a01"), vmPiece("serial0", "/dev/ttyS0")
+	for _, tc := range []struct {
+		missing []model.MissingPiece
+		want    string
+	}{
+		{[]model.MissingPiece{stick}, " · copy has no usb0 (10c4:ea60); if a unit needs it: checks.guests ignore_units"},
+		{[]model.MissingPiece{stick, zwave}, " · copy has no usb0 (10c4:ea60), usb1 (046d:0a01); if a unit needs them: checks.guests ignore_units"},
+		{[]model.MissingPiece{port}, " · copy has no serial0 (/dev/ttyS0); if a unit needs it: checks.guests ignore_units"},
+		// USB first: the likelier cause.
+		{[]model.MissingPiece{port, stick, zwave}, " · copy has no usb0 (10c4:ea60) and 2 more; if a unit needs them: checks.guests ignore_units"},
+		{[]model.MissingPiece{vmPiece("usb0", "")}, " · copy has no usb0; if a unit needs it: checks.guests ignore_units"},
+		{[]model.MissingPiece{vmPiece("hostpci0", "")}, ""},
+	} {
+		o := runMissing(zigbee("crashed\n"), tc.missing...)
+		if want := "failed: z2m.service" + tc.want; o.Verdict != model.Failed || o.Reason != want {
+			t.Errorf("got %s %q\nwant %q", o.Verdict, o.Reason, want)
+		}
+	}
+
+	// Long names and many devices leave room for the pointer.
+	long := "mapping a-very-long-name-for-the-zigbee-coordinator-stick-in-the-cellar"
+	o := runMissing(zigbee("crashed\n"), vmPiece("usb0", long), vmPiece("usb1", long), vmPiece("usb2", long), vmPiece("usb3", long))
+	if !strings.Contains(o.Reason, "copy has no usb0 (") || !strings.HasSuffix(o.Reason, " and 3 more; if a unit needs them: checks.guests ignore_units") {
+		t.Errorf("long names: %q", o.Reason)
+	}
+	if n := len([]rune(o.Reason)); n > 160 {
+		t.Errorf("%d runes: %q", n, o.Reason)
+	}
+
+	// A check: ignore_units would not skip it, so there is no pointer.
+	ex := healthy()
+	ex[enabledC] = out("docker.service enabled enabled\n")
+	ex["sh -c docker info"] = probe.ExecResult{ExitCode: 1}
+	if o, want := runMissing(ex, stick), "check failed: docker (command docker info) · copy has no usb0 (10c4:ea60)"; o.Reason != want {
+		t.Errorf("got %q\nwant %q", o.Reason, want)
+	}
+}
+
+// A USB disk in /etc/fstab without nofail puts the copy in emergency mode.
+func TestSystemStateDeviceNote(t *testing.T) {
+	ex := healthy()
+	for c := range ex {
+		if strings.HasPrefix(c, "systemctl is-system-running") {
+			ex[c] = probe.ExecResult{ExitCode: 1, Stdout: "maintenance\n"}
+		}
+	}
+	o := runMissing(ex, vmPiece("usb0", "10c4:ea60"))
+	if want := "system state: maintenance · copy has no usb0 (10c4:ea60)"; o.Verdict != model.Failed || o.Reason != want {
+		t.Errorf("got %s %q, want %q", o.Verdict, o.Reason, want)
+	}
+}
+
+func TestWindowsDeviceHint(t *testing.T) {
+	run := func(missing ...model.MissingPiece) probe.Outcome {
+		return probe.Run(context.Background(), probetest.Scripted{winCmd: out("Spooler\r\n")}, probe.Input{OS: probe.Windows, Missing: missing})
+	}
+	if o, want := run(vmPiece("usb0", "10c4:ea60")), "stopped auto services: Spooler · copy has no usb0 (10c4:ea60); if a service needs it: checks.guests windows_ignore_services"; o.Verdict != model.Failed || o.Reason != want {
+		t.Errorf("got %s %q\nwant %q", o.Verdict, o.Reason, want)
+	}
+	if o := run(scsi1); o.Reason != "stopped auto services: Spooler" {
+		t.Errorf("hint without a device: %q", o.Reason)
+	}
+}

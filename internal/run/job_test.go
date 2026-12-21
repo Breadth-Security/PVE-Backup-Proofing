@@ -1154,3 +1154,40 @@ func TestDroppedDevicesNotCoveredLogged(t *testing.T) {
 		t.Errorf("restore line cut:\n%s", f.logBuf)
 	}
 }
+
+// A VM's USB devices and real serial ports: the run log says the copy was
+// restored without them, and each is listed once as not covered, by what
+// the backup names (issue #148). The target reports a device too if the
+// copy still had it.
+func TestReplacedDevicesLogged(t *testing.T) {
+	f := newFixture(t)
+	f.api.BackupConfigs[volid] += "usb0: host=10c4:ea60,usb3=1\nusb1: mapping=stick\nusb2: spice\nserial0: /dev/ttyS0\n"
+	f.tgt.Missing = map[int][]model.MissingPiece{tmpVMID: {{Kind: "passthrough", Key: "usb0", Detail: "10c4:ea60"}}}
+	if r := f.run(context.Background()); r.Verdict != model.Proven {
+		t.Fatalf("got %s %q", r.Verdict, r.Reason)
+	}
+	log := f.logBuf.String()
+	for _, want := range []string{
+		"restored without serial0 (/dev/ttyS0), usb0 (10c4:ea60), usb1 (mapping stick): the copy never gets a VM's USB devices or serial ports",
+		"not covered by the proof: usb0 (passthrough, 10c4:ea60), serial0 (passthrough, /dev/ttyS0), usb1 (passthrough, mapping stick)",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "usb2") {
+		t.Errorf("a SPICE port is named:\n%s", log)
+	}
+}
+
+// A copy that hangs for lack of a device (a USB disk in /etc/fstab) may
+// never start its guest agent: the reason names the devices too.
+func TestAgentMissingNamesDevices(t *testing.T) {
+	f := newFixture(t)
+	f.api.BackupConfigs[volid] += "usb0: host=10c4:ea60\n"
+	f.tgt.Boot = map[int]target.BootInfo{tmpVMID: {OS: probe.Unknown, AgentMissing: true}}
+	r := f.run(context.Background())
+	if want := "guest agent did not answer within 5m0s: is qemu-guest-agent installed and running? · copy has no usb0 (10c4:ea60)"; r.Verdict != model.Booted || r.Reason != want {
+		t.Errorf("got %s %q, want %q", r.Verdict, r.Reason, want)
+	}
+}

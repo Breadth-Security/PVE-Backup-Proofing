@@ -199,12 +199,15 @@ func (n *ExistingNode) AllocateVMID(ctx context.Context, inUse map[int]bool) (in
 // mount points passed explicitly (sanitize.RestoreMounts, issue #129),
 // which needs VM.Config.Disk on the copy; without it, Restore refuses
 // before the node is asked.
+//
+// A VM's USB devices and real serial ports are restored as harmless
+// stand-ins (sanitize.StandIns, issue #148), so the copy never has them.
 func (n *ExistingNode) Restore(ctx context.Context, b model.Backup, vmid int, orig map[string]string) error {
 	if err := n.guard(vmid); err != nil {
 		return notStarted{err}
 	}
 	kind := b.Key.Kind
-	var mounts map[string]string
+	params := sanitize.StandIns(kind, orig)
 	if kind == model.KindLXC {
 		m, bind, err := sanitize.RestoreMounts(orig, n.store)
 		if err != nil {
@@ -215,9 +218,9 @@ func (n *ExistingNode) Restore(ctx context.Context, b model.Backup, vmid int, or
 				return notStarted{err}
 			}
 		}
-		mounts = m
+		params = m
 	}
-	upid, err := n.api.Restore(ctx, n.node, kind, vmid, b.VolID, n.store, mounts)
+	upid, err := n.api.Restore(ctx, n.node, kind, vmid, b.VolID, n.store, params)
 	if err != nil {
 		err = fmt.Errorf("restore %s to %d: %w", b.VolID, vmid, err)
 		// Only an API error response counts as a refusal (a transport
@@ -263,6 +266,7 @@ func (n *ExistingNode) Sanitize(ctx context.Context, kind model.GuestKind, vmid 
 		return Sanitized{}, fmt.Errorf("%w: %s", ErrUnsafe, strings.Join(plan.Unsafe, ", "))
 	}
 	removeNotInBackup(&plan, cfg, vmid)
+	removeStandIns(&plan, cfg, opts.StandIns)
 	if err := n.mayRemoveDrives(ctx, plan, cfg, vmid); err != nil {
 		return Sanitized{}, err
 	}
@@ -283,6 +287,18 @@ func (n *ExistingNode) Sanitize(ctx context.Context, kind model.GuestKind, vmid 
 		return Sanitized{}, err
 	}
 	return Sanitized{Removed: plan.Removed, Changes: changes, Agent: agent}, nil
+}
+
+// removeStandIns adds to plan the USB ports the copy was restored with in
+// place of the backup's devices. They are not reported here: the run
+// reports the devices themselves, from the backup's config.
+func removeStandIns(plan *sanitize.Plan, cfg, standIns map[string]string) {
+	for k := range standIns {
+		if _, ok := cfg[k]; ok && strings.HasPrefix(k, "usb") && !slices.Contains(plan.Delete, k) {
+			plan.Delete = append(plan.Delete, k)
+		}
+	}
+	slices.Sort(plan.Delete)
 }
 
 // sanitizeChanges describes the edits plan makes to cfg, sorted by key. A

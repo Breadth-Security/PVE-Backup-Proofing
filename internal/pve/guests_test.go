@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"git.breadthanalytics.com/tdiana/PVE-Backup-Proofing/internal/model"
@@ -108,6 +109,43 @@ func TestRestoreLXCMountsRefused(t *testing.T) {
 			t.Errorf("%v: request sent: %+v", mounts, got)
 		}
 	}
+}
+
+// A VM's passed-through devices are restored as harmless stand-ins, sent
+// beside the archive (issue #148).
+func TestRestoreQEMUStandIns(t *testing.T) {
+	c, got := capture(t, `{"data":"UPID:pve1:1:qmrestore"}`)
+	params := map[string]string{"usb0": "spice", "serial1": "socket"}
+	if _, err := c.Restore(context.Background(), "pve1", model.KindQEMU, 9100, "PBS:backup/vm/100/x", "scratch", params); err != nil {
+		t.Fatal(err)
+	}
+	want := url.Values{"archive": {"PBS:backup/vm/100/x"}, "vmid": {"9100"}, "storage": {"scratch"}, "unique": {"1"}, "onboot": {"0"},
+		"usb0": {"spice"}, "serial1": {"socket"}}
+	if got.path != "/api2/json/nodes/pve1/qemu" || !reflect.DeepEqual(got.form, want) {
+		t.Errorf("request = %+v", got)
+	}
+}
+
+// Nothing but those exact values reaches a VM's restore.
+func TestRestoreQEMUParamsRefused(t *testing.T) {
+	refused := func(kind model.GuestKind, k, v string) {
+		t.Helper()
+		c, got := capture(t, `{"data":"UPID:pve1:1:qmrestore"}`)
+		if _, err := c.Restore(context.Background(), "pve1", kind, 9100, "PBS:backup/x", "scratch", map[string]string{k: v}); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s %s=%s: err %v", kind, k, v, err)
+		}
+		if got.method != "" {
+			t.Errorf("%s %s=%s: request sent: %+v", kind, k, v, got)
+		}
+	}
+	for _, p := range [][2]string{
+		{"usb0", "host=1-1"}, {"usb0", "spice,usb3=1"}, {"usb0", "socket"}, {"usb0", ""}, {"usb", "spice"}, {"usb0x", "spice"},
+		{"serial0", "/dev/ttyS0"}, {"serial0", "spice"}, {"hostpci0", "spice"}, {"args", "x"}, {"scsi0", "scratch:8"}, {"rootfs", "scratch:8"},
+	} {
+		refused(model.KindQEMU, p[0], p[1])
+	}
+	refused(model.KindLXC, "usb0", "spice")
+	refused(model.KindLXC, "serial0", "socket")
 }
 
 func TestGuestConfigStringifies(t *testing.T) {

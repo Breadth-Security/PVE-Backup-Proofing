@@ -211,12 +211,17 @@ func (j *job) prove(ctx context.Context, res *model.GuestResult) {
 	if dropped := droppedLines(kind, j.orig); dropped != "" {
 		j.log.Info("restored without its raw lxc lines (" + dropped + "): only root@pam can restore them; they only pass devices through")
 	}
+	// PVE keeps real devices, and mapped ones without a grant, from PBP's
+	// token, so the target restored harmless stand-ins (issue #148).
+	if replaced := sanitize.Replaced(kind, j.orig); len(replaced) > 0 {
+		j.log.Info("restored without " + deviceList(replaced) + ": the copy never gets a VM's USB devices or serial ports")
+	}
 
 	guest := j.originalIdentity()
 	// checks.guests may turn the agent on for a VM copy whose backup has it
 	// off (#123); only then does the copy differ from the backup in it.
 	agentOn := kind == model.KindQEMU && !sanitize.AgentEnabled(j.orig["agent"]) && probe.EnableGuestAgent(d.Cfg.Checks, guest)
-	sanitized, err := d.Target.Sanitize(ctx, kind, j.vmid, target.SanitizeOpts{EnableAgent: agentOn})
+	sanitized, err := d.Target.Sanitize(ctx, kind, j.vmid, target.SanitizeOpts{EnableAgent: agentOn, StandIns: sanitize.StandIns(kind, j.orig)})
 	removed := sanitized.Removed
 	if errors.Is(err, target.ErrUnsafe) {
 		j.log.Info("unsafe copy: " + oneLine(err.Error()))
@@ -288,11 +293,17 @@ func (j *job) prove(ctx context.Context, res *model.GuestResult) {
 	switch {
 	case boot.AgentMissing:
 		res.AgentMissing = true
+		// A copy waiting for a device it lacks (a USB disk in /etc/fstab)
+		// may never start its agent, so the reason names those too.
+		noAnswer := func(agent string) string {
+			return probe.WithDevicesNote(fmt.Sprintf("%s did not answer within %s: is qemu-guest-agent installed and running?",
+				agent, report.Dur(d.Cfg.Restore.BootTimeout)), missing)
+		}
 		switch {
 		case agentOn:
-			fail(model.Booted, "guest agent turned on for the proof copy (off in the backup) did not answer within %s: is qemu-guest-agent installed and running?", report.Dur(d.Cfg.Restore.BootTimeout))
+			fail(model.Booted, "%s", noAnswer("guest agent turned on for the proof copy (off in the backup)"))
 		case sanitize.AgentEnabled(j.orig["agent"]):
-			fail(model.Booted, "guest agent did not answer within %s: is qemu-guest-agent installed and running?", report.Dur(d.Cfg.Restore.BootTimeout))
+			fail(model.Booted, "%s", noAnswer("guest agent"))
 		default:
 			fail(model.Booted, "guest agent not enabled for this VM (docs/checks.md#vms-and-the-guest-agent)")
 		}
@@ -344,7 +355,7 @@ func (j *job) logSanitized(s target.Sanitized, dropped []model.MissingPiece) {
 	} else {
 		j.log.Info("made safe: " + strings.Join(s.Changes, "; "))
 	}
-	removed := append(slices.Clone(s.Removed), dropped...)
+	removed := addPieces(s.Removed, dropped)
 	if len(removed) == 0 {
 		return
 	}
@@ -390,10 +401,15 @@ func (j *job) logProbe(r model.GuestResult, os probe.OSFamily) {
 // missingPieces is what the proof cannot cover: the pieces Sanitize removed,
 // then those the backup excludes, judged from its original config.
 func (j *job) missingPieces(removed []model.MissingPiece) []model.MissingPiece {
-	out := slices.Clone(removed)
-	for _, p := range sanitize.MissingFromOriginal(j.b.Key.Kind, j.orig) {
-		// A bind mount is reported from the original; Sanitize reports it
-		// too when the copy still had it. Count it once.
+	return addPieces(removed, sanitize.MissingFromOriginal(j.b.Key.Kind, j.orig))
+}
+
+// addPieces returns pieces followed by those of more it lacks. A bind mount
+// or a device is reported from the original; Sanitize reports it too when
+// the copy still had it. Count it once.
+func addPieces(pieces, more []model.MissingPiece) []model.MissingPiece {
+	out := slices.Clone(pieces)
+	for _, p := range more {
 		// Dropped raw lines share their keys (lxc.mount.entry): they are
 		// the same piece only when wholly equal (issue #141).
 		same := func(q model.MissingPiece) bool { return q.Kind == p.Kind && q.Key == p.Key }
@@ -407,11 +423,12 @@ func (j *job) missingPieces(removed []model.MissingPiece) []model.MissingPiece {
 	return out
 }
 
-// droppedPieces are the device pieces of a container's raw lxc lines, which
-// PVE drops when PBP's token restores (issue #141).
+// droppedPieces are the devices the copy was restored without: those of a
+// container's raw lxc lines, which PVE drops when PBP's token restores
+// (issue #141), and a VM's USB devices and serial ports (issue #148).
 func droppedPieces(kind model.GuestKind, orig map[string]string) []model.MissingPiece {
 	if kind != model.KindLXC {
-		return nil
+		return sanitize.Replaced(kind, orig)
 	}
 	var out []model.MissingPiece
 	for _, p := range sanitize.MissingFromOriginal(kind, orig) {
@@ -427,11 +444,26 @@ func droppedPieces(kind model.GuestKind, orig map[string]string) []model.Missing
 // log has no length cap: "lxc.mount.entry /dev/ttyUSB0, …". It is "" when
 // there are none.
 func droppedLines(kind model.GuestKind, orig map[string]string) string {
+	if kind != model.KindLXC {
+		return ""
+	}
 	var lines []string
 	for _, p := range droppedPieces(kind, orig) {
 		lines = append(lines, p.Key+" "+cmp.Or(p.Path, p.Detail))
 	}
 	return strings.Join(lines, ", ")
+}
+
+// deviceList lists devices with what they name: "usb0 (10c4:ea60), usb1".
+func deviceList(pieces []model.MissingPiece) string {
+	out := make([]string, len(pieces))
+	for i, p := range pieces {
+		out[i] = p.Key
+		if p.Detail != "" {
+			out[i] += " (" + p.Detail + ")"
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // pieceList lists mount points with their paths: "mp0 (/a), mp1 (/b)".
