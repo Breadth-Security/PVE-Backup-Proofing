@@ -92,7 +92,7 @@ When a failed unit can be traced to one of these (for example a `.mount` unit fo
 
 Inside a container, a service rarely declares the device it needs, so for devices dropped with raw `lxc.*` lines PBP reads each failed unit's recent journal in the copy: the unit counts as not covered when the journal names a dropped device's path (or a path under a dropped directory, such as `/dev/serial/by-id/…`) and that path does not exist in the copy. A unit it cannot tie to a device keeps the guest `FAILED`, and the reason ends with the missing devices and a pointer here, for example `failed: zigbee2mqtt.service · copy has no /dev/ttyUSB0 (raw lxc lines); if a unit needs them: checks.guests ignore_units`. If the unit fails only for lack of its device, list it in that guest's `checks.guests` `ignore_units` (above). The profile of a not-covered unit (such as the postgresql profile's `pg_isready`) is not run either, since it would fail for the same reason; your per-guest checks under `checks.guests` still run. A check can also fail for lack of a device before any unit has failed, for example `docker info` while a Docker plugin that needs `/dev/net/tun` keeps dockerd restarting. Then the reason names the missing devices without a pointer, such as `check failed: docker (command docker info) · copy has no /dev/net/tun (raw lxc lines)`: `ignore_units` does not skip a check. If the device is `/dev/net/tun` or `/dev/fuse`, passing it as `devN` instead of a raw line lets the copy keep it (see [Security](security.md#guests-pbp-cannot-proof)).
 
-A VM restored without its USB devices is treated the same way: a failed unit counts as not covered when its recent journal names a path that only USB hardware creates (`/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/serial/…`, `/dev/hidraw*`, `/dev/usb/…`, `/dev/bus/usb/…` or `/dev/video*`) and that path does not exist in the copy. Otherwise the guest is `FAILED`, and the reason ends with the missing devices, for example `failed: zigbee2mqtt.service · copy has no usb0 (10c4:ea60); if a unit needs it: checks.guests ignore_units`. If the unit fails only for lack of its device, list it for that guest:
+A VM restored without its USB devices is treated the same way: a failed unit counts as not covered when its recent journal names a path that USB hardware creates (`/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/serial/…`, `/dev/hidraw*`, `/dev/usb/…` or `/dev/bus/usb/…`) and that path does not exist in the copy. Otherwise the guest is `FAILED`, and the reason ends with the missing devices, for example `failed: zigbee2mqtt.service · copy has no usb0 (10c4:ea60); if a unit needs it: checks.guests ignore_units`. If the unit fails only for lack of its device, list it for that guest:
 
 ```yaml
 checks:
@@ -101,7 +101,7 @@ checks:
       ignore_units: [zigbee2mqtt.service]
 ```
 
-For a Windows VM, use `windows_ignore_services`; its services are never tied to a device automatically. Units that need a serial port are not either, since the copy still has `/dev/ttyS0`.
+For a Windows VM, use `windows_ignore_services`; its services are never tied to a device automatically. Units that need a serial port are not either, since the copy still has `/dev/ttyS0`, nor those that need a camera (`/dev/video*`), since a kernel module can create such a path without hardware.
 
 ## OpenRC guests
 

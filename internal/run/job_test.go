@@ -1179,3 +1179,15 @@ func TestReplacedDevicesLogged(t *testing.T) {
 		t.Errorf("a SPICE port is named:\n%s", log)
 	}
 }
+
+// A copy that hangs for lack of a device (a USB disk in /etc/fstab) may
+// never start its guest agent: the reason names the devices too.
+func TestAgentMissingNamesDevices(t *testing.T) {
+	f := newFixture(t)
+	f.api.BackupConfigs[volid] += "usb0: host=10c4:ea60\n"
+	f.tgt.Boot = map[int]target.BootInfo{tmpVMID: {OS: probe.Unknown, AgentMissing: true}}
+	r := f.run(context.Background())
+	if want := "guest agent did not answer within 5m0s: is qemu-guest-agent installed and running? · copy has no usb0 (10c4:ea60)"; r.Verdict != model.Booted || r.Reason != want {
+		t.Errorf("got %s %q, want %q", r.Verdict, r.Reason, want)
+	}
+}

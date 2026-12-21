@@ -23,7 +23,8 @@ import (
 // A VM's usbN and serialN are not listed: the copy is restored with
 // stand-ins for them (StandIns, issue #148). Mapped VM devices (hostpciN
 // without romfile, virtiofsN, rngN on /dev/hwrng) need Mapping.Use, a grant
-// rather than root@pam, and are not listed either. Keys come hookscript and ivshmem first, then by name and number.
+// rather than root@pam, and are not listed either. Keys come hookscript and
+// ivshmem first, then by name and number.
 func RootOnly(kind model.GuestKind, orig map[string]string) (raw []string, keys []KeyDetail) {
 	for _, k := range []string{"hookscript", "ivshmem"} {
 		if _, ok := orig[k]; ok && (k == "hookscript" || kind == model.KindQEMU) {

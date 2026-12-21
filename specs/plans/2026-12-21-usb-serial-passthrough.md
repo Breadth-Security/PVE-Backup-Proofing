@@ -24,7 +24,7 @@
 - **Stand-in values, exact:** `spice` for `usbN`, `socket` for `serialN`. No other VM parameter is ever sent.
 - **Already virtual, so left alone:** a `usbN` whose host is `spice` in any case (as PVE compares it) and that has no `mapping`; a `serialN` that is exactly `socket`.
 - **Piece for a replaced device:** `{Kind: "passthrough", Key: "usb0", Detail: "10c4:ea60"}`. The detail of a mapped device is `mapping <name>`, and that of a serial port is its path.
-- **USB paths:** `/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/serial/…`, `/dev/hidraw*`, `/dev/usb/…`, `/dev/bus/usb/…`, `/dev/video*`.
+- **USB paths:** `/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/serial/…`, `/dev/hidraw*`, `/dev/usb/…`, `/dev/bus/usb/…`.
 - **Hint wording, exact** (`it` for one device, `them` for several):
   - units: ` · copy has no usb0 (10c4:ea60); if a unit needs it: checks.guests ignore_units`
   - Windows services: ` · copy has no usb0 (10c4:ea60); if a service needs it: checks.guests windows_ignore_services`

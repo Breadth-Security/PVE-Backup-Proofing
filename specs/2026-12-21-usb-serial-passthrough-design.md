@@ -82,10 +82,11 @@ a mapping that the proofing node lacks no longer ends `ERROR`.
 ## Failures for lack of a device
 
 - **Tied to the device (Linux):** a failed unit counts as not covered when
-  its journal names a path that only USB hardware creates, and that path is
+  its journal names a path that USB hardware creates, and that path is
   absent in the copy. The paths are `/dev/ttyUSB*`, `/dev/ttyACM*`,
-  `/dev/serial/…`, `/dev/hidraw*`, `/dev/usb/…`, `/dev/bus/usb/…` and
-  `/dev/video*`. This applies only to VMs that lost a USB device. With
+  `/dev/serial/…`, `/dev/hidraw*`, `/dev/usb/…` and `/dev/bus/usb/…`. (Not
+  `/dev/video*`, dropped after the review: v4l2loopback creates those
+  without hardware.) This applies only to VMs that lost a USB device. With
   several, the piece names them all (`usb0/usb1`), since PBP cannot tell
   which one made the path.
 - **Not tied:** the VM is `FAILED`, and the reason ends with

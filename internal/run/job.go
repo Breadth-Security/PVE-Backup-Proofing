@@ -293,11 +293,17 @@ func (j *job) prove(ctx context.Context, res *model.GuestResult) {
 	switch {
 	case boot.AgentMissing:
 		res.AgentMissing = true
+		// A copy waiting for a device it lacks (a USB disk in /etc/fstab)
+		// may never start its agent, so the reason names those too.
+		noAnswer := func(agent string) string {
+			return probe.WithDevicesNote(fmt.Sprintf("%s did not answer within %s: is qemu-guest-agent installed and running?",
+				agent, report.Dur(d.Cfg.Restore.BootTimeout)), missing)
+		}
 		switch {
 		case agentOn:
-			fail(model.Booted, "guest agent turned on for the proof copy (off in the backup) did not answer within %s: is qemu-guest-agent installed and running?", report.Dur(d.Cfg.Restore.BootTimeout))
+			fail(model.Booted, "%s", noAnswer("guest agent turned on for the proof copy (off in the backup)"))
 		case sanitize.AgentEnabled(j.orig["agent"]):
-			fail(model.Booted, "guest agent did not answer within %s: is qemu-guest-agent installed and running?", report.Dur(d.Cfg.Restore.BootTimeout))
+			fail(model.Booted, "%s", noAnswer("guest agent"))
 		default:
 			fail(model.Booted, "guest agent not enabled for this VM (docs/checks.md#vms-and-the-guest-agent)")
 		}

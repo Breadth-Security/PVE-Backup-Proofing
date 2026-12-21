@@ -285,9 +285,11 @@ var (
 	// reVMDevice matches the keys of the devices a VM's copy is restored
 	// with stand-ins for (sanitize.StandIns).
 	reVMDevice = regexp.MustCompile(`^(usb|serial)\d+$`)
-	// reUSBPath matches the cleaned paths that only USB hardware creates
-	// in a VM: serial adapters, HID devices, printers, raw USB, cameras.
-	reUSBPath = regexp.MustCompile(`^/dev/((ttyUSB|ttyACM|hidraw|video)[^/]*|(serial|usb|bus/usb)(/.*)?)$`)
+	// reUSBPath matches the cleaned paths that USB hardware creates in a
+	// VM: serial adapters, HID devices, printers, raw USB. Not /dev/video*:
+	// a kernel module (v4l2loopback) makes those without hardware, and its
+	// failure is the backup's own.
+	reUSBPath = regexp.MustCompile(`^/dev/((ttyUSB|ttyACM|hidraw)[^/]*|(serial|usb|bus/usb)(/.*)?)$`)
 )
 
 // lostUSB returns the piece for the USB devices a VM's copy lacks: PBP
@@ -390,9 +392,10 @@ func devicesNote(missing []model.MissingPiece) string {
 }
 
 // vmDevices names the USB devices and serial ports a VM's copy was restored
-// without: "usb0 (10c4:ea60)".
+// without: "usb0 (10c4:ea60)". USB devices come first, as the likelier cause
+// of a failure when only the first is named.
 func vmDevices(missing []model.MissingPiece) []string {
-	var names []string
+	var usb, serial []string
 	for _, m := range missing {
 		if m.Kind != "passthrough" || !reVMDevice.MatchString(m.Key) {
 			continue
@@ -401,9 +404,19 @@ func vmDevices(missing []model.MissingPiece) []string {
 		if m.Detail != "" {
 			name += " (" + m.Detail + ")"
 		}
-		names = append(names, name)
+		if reUSBKey.MatchString(m.Key) {
+			usb = append(usb, name)
+		} else {
+			serial = append(serial, name)
+		}
 	}
-	return names
+	return append(usb, serial...)
+}
+
+// WithDevicesNote appends the devices a copy was restored without to the
+// reason of a guest that did not come up far enough to be probed.
+func WithDevicesNote(reason string, missing []model.MissingPiece) string {
+	return withHint(reason, devicesNote(missing))
 }
 
 // hintDeviceRunes bounds the devices a hint names, so the hint (at most

@@ -256,7 +256,7 @@ func TestUSBInJournalCovered(t *testing.T) {
 	stick := vmPiece("usb0", "10c4:ea60")
 	for _, p := range []string{
 		"/dev/ttyUSB0", "/dev/ttyACM1", "/dev/serial/by-id/usb-x-port0", "/dev/serial/by-id", "/dev/hidraw0",
-		"/dev/usb/lp0", "/dev/bus/usb/001/004", "/dev/video0",
+		"/dev/usb/lp0", "/dev/bus/usb/001/004",
 	} {
 		ex := zigbee("Error: cannot open \"" + p + "\": No such file or directory\n")
 		ex["test -e "+p] = probe.ExecResult{ExitCode: 1}
@@ -291,10 +291,12 @@ func TestUSBNotCovered(t *testing.T) {
 		"a plain serial port": {absent("open /dev/ttyS0 failed\n", "/dev/ttyS0"), []model.MissingPiece{stick}},
 		"a disk":              {absent("open /dev/sdb1 failed\n", "/dev/sdb1"), []model.MissingPiece{stick}},
 		"leaves the usb path": {absent("open /dev/ttyUSB0/../sdb1 failed\n", "/dev/sdb1"), []model.MissingPiece{stick}},
-		"similar name":        {absent("open /dev/usbmon0 failed\n", "/dev/usbmon0"), []model.MissingPiece{stick}},
-		"only a serial port":  {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), []model.MissingPiece{vmPiece("serial0", "/dev/ttyUSB0")}},
-		"a pci device":        {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), []model.MissingPiece{vmPiece("hostpci0", "")}},
-		"nothing missing":     {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), nil},
+		// v4l2loopback makes these without hardware (review finding).
+		"a video device":     {absent("open /dev/video10 failed\n", "/dev/video10"), []model.MissingPiece{stick}},
+		"similar name":       {absent("open /dev/usbmon0 failed\n", "/dev/usbmon0"), []model.MissingPiece{stick}},
+		"only a serial port": {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), []model.MissingPiece{vmPiece("serial0", "/dev/ttyUSB0")}},
+		"a pci device":       {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), []model.MissingPiece{vmPiece("hostpci0", "")}},
+		"nothing missing":    {absent("open /dev/ttyUSB0 failed\n", "/dev/ttyUSB0"), nil},
 	} {
 		if o := runMissing(tc.ex, tc.missing...); o.Verdict != model.Failed || len(o.NotCovered) != 0 {
 			t.Errorf("%s: got %+v", name, o)
@@ -312,6 +314,8 @@ func TestVMDeviceHint(t *testing.T) {
 		{[]model.MissingPiece{stick}, " · copy has no usb0 (10c4:ea60); if a unit needs it: checks.guests ignore_units"},
 		{[]model.MissingPiece{stick, zwave}, " · copy has no usb0 (10c4:ea60), usb1 (046d:0a01); if a unit needs them: checks.guests ignore_units"},
 		{[]model.MissingPiece{port}, " · copy has no serial0 (/dev/ttyS0); if a unit needs it: checks.guests ignore_units"},
+		// USB first: the likelier cause.
+		{[]model.MissingPiece{port, stick, zwave}, " · copy has no usb0 (10c4:ea60) and 2 more; if a unit needs them: checks.guests ignore_units"},
 		{[]model.MissingPiece{vmPiece("usb0", "")}, " · copy has no usb0; if a unit needs it: checks.guests ignore_units"},
 		{[]model.MissingPiece{vmPiece("hostpci0", "")}, ""},
 	} {
@@ -337,6 +341,20 @@ func TestVMDeviceHint(t *testing.T) {
 	ex["sh -c docker info"] = probe.ExecResult{ExitCode: 1}
 	if o, want := runMissing(ex, stick), "check failed: docker (command docker info) · copy has no usb0 (10c4:ea60)"; o.Reason != want {
 		t.Errorf("got %q\nwant %q", o.Reason, want)
+	}
+}
+
+// A USB disk in /etc/fstab without nofail puts the copy in emergency mode.
+func TestSystemStateDeviceNote(t *testing.T) {
+	ex := healthy()
+	for c := range ex {
+		if strings.HasPrefix(c, "systemctl is-system-running") {
+			ex[c] = probe.ExecResult{ExitCode: 1, Stdout: "maintenance\n"}
+		}
+	}
+	o := runMissing(ex, vmPiece("usb0", "10c4:ea60"))
+	if want := "system state: maintenance · copy has no usb0 (10c4:ea60)"; o.Verdict != model.Failed || o.Reason != want {
+		t.Errorf("got %s %q, want %q", o.Verdict, o.Reason, want)
 	}
 }
 
