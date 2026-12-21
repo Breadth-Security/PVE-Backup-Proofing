@@ -262,7 +262,7 @@ func droppedDevicePaths(missing []model.MissingPiece) []model.MissingPiece {
 // lostDevice returns how to tell which device missing from the copy a /dev
 // path belongs to, or nil when none is missing that a path can name: a raw
 // lxc line's device by its own path, and a VM's USB devices by the paths
-// only USB hardware creates. A VM's serial ports have none: the copy still
+// USB hardware creates. A VM's serial ports have none: the copy still
 // has /dev/ttyS0.
 func lostDevice(missing []model.MissingPiece) func(p string) (model.MissingPiece, bool) {
 	devices := droppedDevicePaths(missing)
