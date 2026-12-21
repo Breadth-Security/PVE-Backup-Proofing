@@ -22,10 +22,12 @@ type API interface {
 	Privileges(ctx context.Context, path string) (map[string]bool, error)
 
 	Guests(ctx context.Context) ([]GuestRef, error)
-	// Restore restores volid into vmid on storage. mounts, for a container
-	// only, gives rootfs and mpN explicitly; PVE then uses exactly those
-	// instead of the backup's (issue #129). nil restores the backup's own.
-	Restore(ctx context.Context, node string, kind model.GuestKind, vmid int, volid, storage string, mounts map[string]string) (upid string, err error)
+	// Restore restores volid into vmid on storage. params gives config
+	// values that take the place of the backup's; nil restores the backup's
+	// own. For a container they are rootfs and mpN: PVE then uses exactly
+	// those (issue #129). For a VM they are usbN=spice and serialN=socket,
+	// laid over the backed-up config (issue #148). Anything else is refused.
+	Restore(ctx context.Context, node string, kind model.GuestKind, vmid int, volid, storage string, params map[string]string) (upid string, err error)
 	GuestConfig(ctx context.Context, node string, kind model.GuestKind, vmid int) (map[string]string, error)
 	SetGuestConfig(ctx context.Context, node string, kind model.GuestKind, vmid int, set map[string]string, del []string) error
 	OriginalConfig(ctx context.Context, node, volid string) (string, error)

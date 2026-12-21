@@ -2,8 +2,10 @@
 package pvefake
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -345,14 +347,15 @@ func (f *Fake) Guests(ctx context.Context) ([]pve.GuestRef, error) {
 // Restore creates a guest whose config is parsed from BackupConfigs[volid]; like
 // the real API it fails for a volid that was not seeded. Like PVE for a
 // token, a container backup with a bind mount restores only with explicit
-// mounts, which replace the backup's rootfs and mpN as new volumes on
-// their storage (issue #129).
-func (f *Fake) Restore(ctx context.Context, node string, kind model.GuestKind, vmid int, volid, storage string, mounts map[string]string) (string, error) {
+// mount points, which replace the backup's rootfs and mpN as new volumes on
+// their storage (issue #129). A VM's params are laid over the backed-up
+// config, whose devices the restore task then checks (issue #148).
+func (f *Fake) Restore(ctx context.Context, node string, kind model.GuestKind, vmid int, volid, storage string, params map[string]string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	args := []any{node, kind, vmid, volid, storage}
-	if len(mounts) > 0 {
-		args = append(args, mounts)
+	if len(params) > 0 {
+		args = append(args, params)
 	}
 	if err := f.begin("Restore", args...); err != nil {
 		return "", err
@@ -376,17 +379,35 @@ func (f *Fake) Restore(ctx context.Context, node string, kind model.GuestKind, v
 				delete(cfg, k)
 			}
 		}
-		if mounts == nil {
+		if params == nil {
 			for _, k := range mountKeys(cfg) {
 				if fakeHostPath(cfg[k]) {
 					return "", fmt.Errorf("unable to restore CT %d - restoring '%s' to bind mount is only possible for root", vmid, k)
 				}
 			}
 		} else {
-			if err := f.checkMounts(node, vmid, mounts); err != nil {
+			if err := f.checkMounts(node, vmid, params); err != nil {
 				return "", err
 			}
-			explicitMounts(cfg, mounts, vmid)
+			explicitMounts(cfg, params, vmid)
+		}
+	} else {
+		// PVE checks the call's own parameters at once, and the config
+		// with them laid over it inside the task. The second check covers
+		// USB devices but not serial ports.
+		for _, k := range slices.Sorted(maps.Keys(params)) {
+			if err := f.vmDevice(vmid, k, params[k], "set"); err != nil {
+				return "", err
+			}
+			cfg[k] = params[k]
+		}
+		for _, k := range slices.Sorted(maps.Keys(cfg)) {
+			if !reUSBKey.MatchString(k) {
+				continue
+			}
+			if err := f.vmDevice(vmid, k, cfg[k], "set"); err != nil {
+				return f.failTask("qmrestore", vmid, err.Message), nil
+			}
 		}
 	}
 	// Like PVE, the restore creates new volumes named after the new VMID.
@@ -511,6 +532,21 @@ func (f *Fake) SetGuestConfig(ctx context.Context, node string, kind model.Guest
 		if err := rootOnlyLXC(node, vmid, set, del); err != nil {
 			return err
 		}
+	} else {
+		for _, k := range del {
+			v, ok := cfg[k]
+			if !ok {
+				continue // PVE only warns
+			}
+			if err := f.vmDevice(vmid, k, v, "delete"); err != nil {
+				return err
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(set)) {
+			if err := f.vmDevice(vmid, k, set[k], "set"); err != nil {
+				return err
+			}
+		}
 	}
 	for _, k := range del {
 		delete(cfg, k)
@@ -521,6 +557,54 @@ func (f *Fake) SetGuestConfig(ctx context.Context, node string, kind model.Guest
 	f.syncListing(vmid)
 	return nil
 }
+
+// vmDevice refuses what qemu-server's check_usb_perm and serial port checks
+// keep from a token: a real USB device or serial port is root@pam's, a
+// mapped USB device needs Mapping.Use, and the virtual ones need
+// VM.Config.HWType. verb is "set" or "delete", as PVE words it (deleting a
+// real USB device is refused as "set"). The other device keys (hostpciN,
+// parallelN) are not checked: PBP refuses such guests before the restore.
+func (f *Fake) vmDevice(vmid int, k, v, verb string) *pve.APIError {
+	refuse := func(status int, msg string) *pve.APIError {
+		return &pve.APIError{Status: status, Path: fmt.Sprintf("/nodes/%s/qemu/%d/config", cmp.Or(f.Node, fakeNode), vmid), Message: msg}
+	}
+	switch {
+	case reSerialKey.MatchString(k):
+		if v != "socket" {
+			return refuse(500, "only root can "+verb+" '"+k+"' config for real devices")
+		}
+	case reUSBKey.MatchString(k):
+		host, mapping := "", ""
+		for i, field := range strings.Split(v, ",") {
+			name, val, ok := strings.Cut(field, "=")
+			switch {
+			case !ok && i == 0:
+				host = name
+			case name == "host":
+				host = val
+			case name == "mapping":
+				mapping = val
+			}
+		}
+		if host != "" && !strings.EqualFold(host, "spice") {
+			return refuse(500, "only root can set '"+k+"' config for real devices")
+		}
+		if p := "/mapping/usb/" + mapping; host == "" && !slices.Contains(f.Privs[p], "Mapping.Use") {
+			return refuse(403, "Permission check failed ("+p+", Mapping.Use)")
+		}
+	default:
+		return nil
+	}
+	if p := fmt.Sprintf("/vms/%d", vmid); !f.hasPriv(p, "VM.Config.HWType") {
+		return refuse(403, "Permission check failed ("+p+", VM.Config.HWType)")
+	}
+	return nil
+}
+
+var (
+	reUSBKey    = regexp.MustCompile(`^usb\d+$`)
+	reSerialKey = regexp.MustCompile(`^serial\d+$`)
+)
 
 // rootOnlyLXC refuses what pve-container's check_ct_modify_config_perm
 // keeps for root@pam: changing or deleting a container's devN or hookscript.

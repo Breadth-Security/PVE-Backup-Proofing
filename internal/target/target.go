@@ -104,6 +104,11 @@ type SanitizeOpts struct {
 	// has it off (checks.guests enable_guest_agent, issue #123). Containers
 	// ignore it.
 	EnableAgent bool
+	// StandIns is what the copy was restored with in place of a VM's USB
+	// devices and serial ports (sanitize.StandIns, issue #148). The USB
+	// ones are deleted; a serial socket stays, since a serial console needs
+	// it. A SPICE port the backup itself had is not among them.
+	StandIns map[string]string
 }
 
 // Target is where backups are restored and proofed (design section 5.1).

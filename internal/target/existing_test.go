@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -1373,17 +1374,79 @@ func TestSanitizeReportsChanges(t *testing.T) {
 	if err := n.Restore(ctx, vmBackup(), 990000, origConfig(f, vmVol)); err != nil {
 		t.Fatal(err)
 	}
-	got, err := n.Sanitize(ctx, model.KindQEMU, 990000, SanitizeOpts{})
+	got, err := n.Sanitize(ctx, model.KindQEMU, 990000, SanitizeOpts{StandIns: map[string]string{"usb0": "spice"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"net0: virtio=AA:BB,bridge=vmbr0,tag=2 \u2192 virtio=AA:BB,bridge=" + bridge,
 		// onboot is already 0: the restore overrode it (code review C1).
-		"usb0 removed (host=1-1)",
+		"usb0 removed (spice)",
 	}
 	if !slices.Equal(got.Changes, want) {
 		t.Errorf("Changes = %q, want %q", got.Changes, want)
+	}
+}
+
+// A VM's USB devices, mapped ones too, and real serial ports never reach
+// the copy: it is restored with stand-ins for them. Sanitize deletes the USB
+// ones and keeps the serial socket, which a serial console needs, and the
+// SPICE port the backup itself had (issue #148).
+func TestRestoreVMStandIns(t *testing.T) {
+	ctx := context.Background()
+	f := healthyFake()
+	f.BackupConfigs[vmVol] = "name: vm100\nagent: 1\nvga: serial0\nscsi0: local-lvm:vm-101-disk-0,size=32G\nnet0: virtio=AA:BB,bridge=vmbr0\n" +
+		"usb0: spice\nusb1: host=10c4:ea60,usb3=1\nusb2: mapping=stick\nserial0: /dev/ttyS0\n"
+	n := newTarget(t, f, f, nil)
+	orig := origConfig(f, vmVol)
+	if err := n.Restore(ctx, vmBackup(), 990000, orig); err != nil {
+		t.Fatal(err)
+	}
+	devices := func() map[string]string {
+		out := map[string]string{}
+		for k, v := range f.Configs[990000] {
+			if strings.HasPrefix(k, "usb") || strings.HasPrefix(k, "serial") {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	if got, want := devices(), map[string]string{"usb0": "spice", "usb1": "spice", "usb2": "spice", "serial0": "socket"}; !maps.Equal(got, want) {
+		t.Fatalf("restored with %v, want %v", got, want)
+	}
+	got, err := n.Sanitize(ctx, model.KindQEMU, 990000, SanitizeOpts{StandIns: sanitize.StandIns(model.KindQEMU, orig)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := devices(), map[string]string{"usb0": "spice", "serial0": "socket"}; !maps.Equal(got, want) {
+		t.Errorf("sanitized to %v, want %v", got, want)
+	}
+	// The run reports the devices from the backup's config, not these.
+	if len(got.Removed) != 0 {
+		t.Errorf("Removed = %v", got.Removed)
+	}
+	if err := n.Start(ctx, model.KindQEMU, 990000); err != nil {
+		t.Errorf("Start: %v", err)
+	}
+}
+
+// A real device still in a copy is removed and reported as before, whatever
+// the stand-ins say, and a refusal to remove it ends the proof.
+func TestSanitizeRealDeviceDespiteStandIn(t *testing.T) {
+	ctx := context.Background()
+	f := healthyFake()
+	f.BackupConfigs[vmVol] = vmConf
+	n := newTarget(t, f, f, nil)
+	if err := n.Restore(ctx, vmBackup(), 990000, origConfig(f, vmVol)); err != nil {
+		t.Fatal(err)
+	}
+	f.Configs[990000]["usb1"] = "host=10c4:ea60"
+	_, err := n.Sanitize(ctx, model.KindQEMU, 990000, SanitizeOpts{StandIns: map[string]string{"usb1": "spice"}})
+	if err == nil || !strings.Contains(err.Error(), "usb1") {
+		t.Errorf("Sanitize: %v, want a refusal for usb1", err)
+	}
+	if err := n.Start(ctx, model.KindQEMU, 990000); err == nil || !strings.Contains(err.Error(), "usb1 still present") {
+		t.Errorf("Start: %v, want a refusal for usb1", err)
 	}
 }
 
