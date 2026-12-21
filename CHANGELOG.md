@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.11.5
 
-**VMs with USB or serial passthrough are now proofed**, so a run can restore more guests than before. A VM that used to end `ERROR` for such a device may now end `FAILED` until the services that need the device are ignored for it; see the first change below.
+**A patch release: upgrade the daemon and the node helper in either order** (they share major.minor 0.11), outside a scheduled run, since the upgrade restarts the service. With APT, `apt update && apt install --only-upgrade pbp` on each host; otherwise see [Upgrading](docs/upgrading.md). Configs need no change.
+
+**VMs with USB or serial passthrough are now proofed**, so a run can restore more guests than before. A VM that used to end `ERROR` for such a device may now end `FAILED` until the services that need the device are ignored for it, as described below.
 
 Changes:
 
