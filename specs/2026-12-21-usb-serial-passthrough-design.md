@@ -50,7 +50,12 @@ all services can be proofed without the hardware, and today none of it is.
   `check_restore_permissions` then checks the merged config. That happens
   before the restore, and again before the config is written.
 - `usbN: spice` and `serialN: socket` pass for a token with
-  `VM.Config.HWType`. Any other `host` value is `root@pam`'s alone.
+  `VM.Config.HWType`, as parameters too. Any other `host` value is
+  `root@pam`'s alone, and a `mapping` needs `Mapping.Use`.
+- The check of the merged config covers USB but **not** serial ports. A
+  backup with `serial0: /dev/ttyS0` would restore with the real port, which
+  PBP's token could then not delete. The stand-in keeps it out from the
+  start.
 - The same privilege is enough to delete a `spice` port. PVE also takes a
   deleted device out of the boot order.
 
