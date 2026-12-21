@@ -342,13 +342,17 @@ func TestSplitList(t *testing.T) {
 func TestSanitizeUSBSpiceKept(t *testing.T) {
 	p := Sanitize(model.KindQEMU, map[string]string{
 		"usb0": "spice", "usb1": "host=spice,usb3=1", "usb2": "host=1234:5678",
-		"usb3": "spice,host=1234:5678", "hostpci0": "spice",
+		"usb3": "spice,host=1234:5678", "hostpci0": "spice", "usb4": "SPICE", "serial1": "/dev/ttyS1",
 	}, br)
-	if want := []string{"hostpci0", "usb2", "usb3"}; !reflect.DeepEqual(p.Delete, want) {
+	if want := []string{"hostpci0", "serial1", "usb2", "usb3"}; !reflect.DeepEqual(p.Delete, want) {
 		t.Errorf("Delete = %v, want %v", p.Delete, want)
 	}
-	if len(p.Removed) != 3 {
-		t.Errorf("Removed = %v", p.Removed)
+	pass := func(k, d string) model.MissingPiece {
+		return model.MissingPiece{Kind: "passthrough", Key: k, Detail: d}
+	}
+	want := []model.MissingPiece{pass("hostpci0", ""), pass("serial1", "/dev/ttyS1"), pass("usb2", "1234:5678"), pass("usb3", "1234:5678")}
+	if !reflect.DeepEqual(p.Removed, want) {
+		t.Errorf("Removed = %v, want %v", p.Removed, want)
 	}
 }
 

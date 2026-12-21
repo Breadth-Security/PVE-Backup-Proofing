@@ -12,11 +12,12 @@ var reDisk = regexp.MustCompile(`^(scsi|virtio|sata|ide)\d+$`)
 // MissingFromOriginal reports pieces the backup excludes, judged from the
 // original (live) config: qemu disks with backup=0, storage-backed LXC
 // mount points without backup=1, LXC bind (or device) mount points,
-// which the copy is restored without (RestoreMounts, issue #129), and the
+// which the copy is restored without (RestoreMounts, issue #129), the
 // devices of LXC raw lines PVE drops on restore when all are device-only
-// (issue #141). Sanitize
-// would report a bind mount still in the restored config too; the run
-// drops such duplicates.
+// (issue #141), and a VM's USB devices and serial ports, which the copy is
+// restored with stand-ins for (Replaced, issue #148). Sanitize would report
+// a bind mount or a device still in the restored config too; the run drops
+// such duplicates.
 //
 // An unrecognised backup= value counts as excluded for both kinds: reporting
 // a piece that was in fact backed up is safer than claiming it was.
@@ -55,7 +56,7 @@ func MissingFromOriginal(kind model.GuestKind, original map[string]string) []mod
 			}
 		}
 	}
-	return out
+	return append(out, Replaced(kind, original)...)
 }
 
 // GuestName is a guest's name in its config: "name" for a VM, "hostname"

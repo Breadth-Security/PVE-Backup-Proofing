@@ -946,7 +946,7 @@ func TestRunRootOnlyIsError(t *testing.T) {
 		{"device and raw lxc", model.KindLXC, "dev0: /dev/ttyUSB0\nlxc.idmap: u 0 100000 65536\nlxc.cgroup2.devices.allow: a\n",
 			[]string{"lxc.idmap"}, []sanitize.KeyDetail{kd("dev0", "/dev/ttyUSB0")}},
 		{"vm raw pci", model.KindQEMU, "hostpci0: 0000:01:00.0\n", nil, []sanitize.KeyDetail{kd("hostpci0", "0000:01:00.0")}},
-		{"vm serial device", model.KindQEMU, "serial0: /dev/ttyS0\n", nil, []sanitize.KeyDetail{kd("serial0", "/dev/ttyS0")}},
+		{"vm raw pci and usb", model.KindQEMU, "hostpci0: 0000:01:00.0\nusb0: host=10c4:ea60\n", nil, []sanitize.KeyDetail{kd("hostpci0", "0000:01:00.0")}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

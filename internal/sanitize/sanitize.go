@@ -60,7 +60,7 @@ func Sanitize(kind model.GuestKind, restored map[string]string, bridge string) P
 			p.Unsafe = append(p.Unsafe, "args")
 		case kind == model.KindQEMU && rePCIEtc.MatchString(k):
 			if !isVirtualDevice(k, v) {
-				p.remove(k, model.MissingPiece{Kind: "passthrough", Key: k})
+				p.remove(k, model.MissingPiece{Kind: "passthrough", Key: k, Detail: deviceDetail(k, v)})
 			}
 		case kind == model.KindQEMU && (reVirtiofs.MatchString(k) || k == "ivshmem"):
 			// ivshmem with a name would attach to the production guest's host shm.
@@ -124,23 +124,6 @@ func AddTag(tags, tag string) string {
 func (p *Plan) remove(key string, piece model.MissingPiece) {
 	p.Delete = append(p.Delete, key)
 	p.Removed = append(p.Removed, piece)
-}
-
-// isVirtualDevice reports whether the value of key (serial/usb/parallel/
-// hostpci) attaches no host hardware: a socket serial port, or a
-// SPICE-redirected USB device with no host device named.
-func isVirtualDevice(key, v string) bool {
-	v = strings.TrimSpace(v)
-	if v == "socket" {
-		return true
-	}
-	if !strings.HasPrefix(key, "usb") {
-		return false
-	}
-	if host, ok := optValue(v, "host"); ok {
-		return host == "spice"
-	}
-	return firstField(v) == "spice"
 }
 
 func firstField(s string) string {
